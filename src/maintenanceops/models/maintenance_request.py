@@ -32,11 +32,13 @@ class MaintenanceRequest(UUIDMixin, TimestampMixin, Base):
     submitted_by: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
+        index=True,
     )
 
     unit_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("units.id", ondelete="RESTRICT"),
         nullable=False,
+        index=True,
     )
 
     category: Mapped[str] = mapped_column(

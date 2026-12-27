@@ -1,5 +1,6 @@
 from sqlalchemy import String, Boolean
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from maintenanceops.models.associations import manager_property_assignments
 
 from maintenanceops.models.base import Base, UUIDMixin, TimestampMixin
 
@@ -20,4 +21,8 @@ class Property(UUIDMixin, TimestampMixin, Base):
 
     maintenance_teams: Mapped[list["MaintenanceTeam"]] = relationship(
         back_populates="property",
+    )
+    managers: Mapped[list["User"]] = relationship(
+        secondary=manager_property_assignments,
+        back_populates="managed_properties",
     )

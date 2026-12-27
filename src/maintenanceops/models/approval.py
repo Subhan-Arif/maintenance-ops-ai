@@ -29,6 +29,7 @@ class Approval(UUIDMixin, TimestampMixin, Base):
     reviewer_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
+        index=True,
     )
 
     status: Mapped[ApprovalStatus] = mapped_column(

@@ -19,7 +19,7 @@ class MaintenanceHistory(UUIDMixin, TimestampMixin, Base):
     work_order_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("work_orders.id", ondelete="SET NULL"),
         nullable=True,
-        unique=True,
+        index=True,
     )
 
     description: Mapped[str] = mapped_column(

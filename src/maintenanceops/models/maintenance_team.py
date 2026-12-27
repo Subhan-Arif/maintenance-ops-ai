@@ -12,6 +12,7 @@ class MaintenanceTeam(UUIDMixin, TimestampMixin, Base):
     property_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("properties.id", ondelete="CASCADE"),
         nullable=False,
+        index=True,
     )
 
     name: Mapped[str] = mapped_column(String(100), nullable=False)

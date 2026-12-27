@@ -34,11 +34,13 @@ class WorkOrder(UUIDMixin, TimestampMixin, Base):
     team_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("maintenance_teams.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
     )
 
     technician_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
     )
 
     status: Mapped[WorkOrderStatus] = mapped_column(
@@ -77,5 +79,5 @@ class WorkOrder(UUIDMixin, TimestampMixin, Base):
 
     maintenance_history: Mapped["MaintenanceHistory | None"] = relationship(
         back_populates="work_order",
-        uselist=False,
+        
     )

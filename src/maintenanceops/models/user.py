@@ -1,4 +1,4 @@
-
+from maintenanceops.models.associations import manager_property_assignments
 import uuid
 from enum import Enum
 
@@ -35,18 +35,20 @@ class User(UUIDMixin, TimestampMixin, Base):
     )
 
     role: Mapped[UserRole] = mapped_column(
-        SQLAlchemyEnum(UserRole, name="user_role"),
+        SQLAlchemyEnum(UserRole, name="user_role",values_callable=lambda enum_cls: [item.value for item in enum_cls],),
         nullable=False,
     )
 
     unit_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("units.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
     )
 
     team_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("maintenance_teams.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
     )
     
     unit: Mapped["Unit | None"] = relationship(
@@ -67,4 +69,8 @@ class User(UUIDMixin, TimestampMixin, Base):
     reviewed_approvals: Mapped[list["Approval"]] = relationship(
         back_populates="reviewer",
         foreign_keys="Approval.reviewer_id",
+    )
+    managed_properties: Mapped[list["Property"]] = relationship(
+        secondary=manager_property_assignments,
+        back_populates="managers",
     )
