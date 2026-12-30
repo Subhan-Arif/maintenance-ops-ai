@@ -1,3 +1,17 @@
+from maintenanceops.models.maintenance_team import MaintenanceTeam
+
+from maintenanceops.schemas.maintenance_tools import (
+    AvailableTeamItem,
+    AvailableTeamsResult,
+)
+
+from maintenanceops.models.maintenance_history import MaintenanceHistory
+from maintenanceops.schemas.maintenance_tools import (
+    UnitDetails,
+    MaintenanceHistoryItem,
+    MaintenanceHistoryResult,
+)
+
 from uuid import UUID
 
 from sqlalchemy import select
@@ -15,19 +29,18 @@ class MaintenanceRequestNotAccessibleError(Exception):
     """Raised when a request does not exist or the actor cannot access it."""
 
 
-def get_unit_details(
+def get_accessible_maintenance_request(
     db: Session,
     request_id: UUID,
     actor_id: UUID,
-) -> UnitDetails:
+) -> MaintenanceRequest:
     """
-    Retrieve unit and property details for an accessible maintenance request.
+    Retrieve a maintenance request after verifying actor authorization.
 
-    The actor_id must come from trusted backend authentication context.
+    actor_id must come from trusted backend authentication context.
     It must never be selected or supplied by the LLM.
     """
 
-    # Load the actor and determine their role from the database.
     actor = db.scalar(
         select(User).where(User.id == actor_id)
     )
@@ -37,7 +50,6 @@ def get_unit_details(
             "Maintenance request not found or access denied."
         )
 
-    # Load the request together with its unit and property.
     maintenance_request = db.scalar(
         select(MaintenanceRequest)
         .options(
@@ -54,11 +66,9 @@ def get_unit_details(
 
     has_access = False
 
-    # Tenants can access only requests they submitted.
     if actor.role == UserRole.TENANT:
         has_access = maintenance_request.submitted_by == actor.id
 
-    # Managers can access requests belonging to their assigned properties.
     elif actor.role == UserRole.MANAGER:
         assignment = db.scalar(
             select(manager_property_assignments.c.manager_id)
@@ -76,7 +86,6 @@ def get_unit_details(
 
         has_access = assignment is not None
 
-    # Technicians can access requests assigned to them through a work order.
     elif actor.role == UserRole.TECHNICIAN:
         assigned_work_order = db.scalar(
             select(WorkOrder.id)
@@ -94,6 +103,22 @@ def get_unit_details(
             "Maintenance request not found or access denied."
         )
 
+    return maintenance_request
+
+
+def get_unit_details(
+    db: Session,
+    request_id: UUID,
+    actor_id: UUID,
+) -> UnitDetails:
+    """Retrieve unit and property details for an accessible request."""
+
+    maintenance_request = get_accessible_maintenance_request(
+        db=db,
+        request_id=request_id,
+        actor_id=actor_id,
+    )
+
     unit = maintenance_request.unit
     property_details = unit.property
 
@@ -107,4 +132,99 @@ def get_unit_details(
         property_address=property_details.address,
         property_city=property_details.city,
         property_country=property_details.country,
+    )
+
+def get_maintenance_history(
+    db: Session,
+    request_id: UUID,
+    actor_id: UUID,
+    limit: int = 20,
+) -> MaintenanceHistoryResult:
+    """
+    Retrieve recent maintenance history for an accessible request's unit.
+    """
+
+    if not 1 <= limit <= 100:
+        raise ValueError("limit must be between 1 and 100")
+
+    maintenance_request = get_accessible_maintenance_request(
+        db=db,
+        request_id=request_id,
+        actor_id=actor_id,
+    )
+
+    history_records = db.scalars(
+        select(MaintenanceHistory)
+        .where(
+            MaintenanceHistory.unit_id == maintenance_request.unit_id
+        )
+        .order_by(
+            MaintenanceHistory.performed_at.desc(),
+            MaintenanceHistory.id.desc(),
+        )
+        .limit(limit)
+    ).all()
+
+    records = [
+        MaintenanceHistoryItem(
+            history_id=record.id,
+            description=record.description,
+            performed_at=record.performed_at,
+            work_order_id=record.work_order_id,
+        )
+        for record in history_records
+    ]
+
+    return MaintenanceHistoryResult(
+        request_id=maintenance_request.id,
+        unit_id=maintenance_request.unit_id,
+        records=records,
+        total_records=len(records),
+    )
+
+def get_available_teams(
+    db: Session,
+    request_id: UUID,
+    actor_id: UUID,
+) -> AvailableTeamsResult:
+    """
+    Find active maintenance teams suitable for an accessible request.
+    """
+
+    maintenance_request = get_accessible_maintenance_request(
+        db=db,
+        request_id=request_id,
+        actor_id=actor_id,
+    )
+
+    property_id = maintenance_request.unit.property_id
+
+    requested_specialty = maintenance_request.category.strip().lower()
+
+    teams = db.scalars(
+        select(MaintenanceTeam)
+        .where(
+            MaintenanceTeam.property_id == property_id,
+            MaintenanceTeam.is_active.is_(True),
+            MaintenanceTeam.specialty.in_(
+                [requested_specialty, "general"]
+            ),
+        )
+        .order_by(MaintenanceTeam.name.asc())
+    ).all()
+
+    team_items = [
+        AvailableTeamItem(
+            team_id=team.id,
+            team_name=team.name,
+            specialty=team.specialty,
+        )
+        for team in teams
+    ]
+
+    return AvailableTeamsResult(
+        request_id=maintenance_request.id,
+        property_id=property_id,
+        teams=team_items,
+        total_teams=len(team_items),
     )

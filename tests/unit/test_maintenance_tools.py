@@ -1,3 +1,8 @@
+from datetime import datetime, timezone
+from datetime import timedelta
+
+from maintenanceops.models.maintenance_history import MaintenanceHistory
+from maintenanceops.tools.maintenance import get_maintenance_history
 
 import uuid
 
@@ -260,3 +265,107 @@ def test_result_does_not_expose_personal_contact_details(
 
     assert not hasattr(result, "email")
     assert not hasattr(result, "phone")
+
+
+def test_maintenance_history_returns_records_in_newest_first_order(
+    db_session,
+    maintenance_data,
+):
+    unit_id = maintenance_data["unit_one"].id
+
+    older_record = MaintenanceHistory(
+        unit_id=unit_id,
+        description="Kitchen sink pipe repaired.",
+        performed_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+    )
+
+    newer_record = MaintenanceHistory(
+        unit_id=unit_id,
+        description="Kitchen tap replaced.",
+        performed_at=datetime(2026, 2, 1, tzinfo=timezone.utc),
+    )
+
+    db_session.add_all([older_record, newer_record])
+    db_session.commit()
+
+    result = get_maintenance_history(
+        db_session,
+        maintenance_data["request_one"].id,
+        maintenance_data["tenant_one"].id,
+    )
+
+    assert result.total_records == 2
+    assert len(result.records) == 2
+    assert result.records[0].description == "Kitchen tap replaced."
+    assert result.records[1].description == "Kitchen sink pipe repaired."
+
+
+def test_maintenance_history_returns_empty_list_when_no_history_exists(
+    db_session,
+    maintenance_data,
+):
+    result = get_maintenance_history(
+        db_session,
+        maintenance_data["request_one"].id,
+        maintenance_data["tenant_one"].id,
+    )
+
+    assert result.records == []
+    assert result.total_records == 0
+
+
+def test_maintenance_history_respects_limit(
+    db_session,
+    maintenance_data,
+):
+    unit_id = maintenance_data["unit_one"].id
+
+    records = [
+        MaintenanceHistory(
+            unit_id=unit_id,
+            description=f"Maintenance event {i}",
+            performed_at=datetime(2026, 1, 1, tzinfo=timezone.utc)
+            + timedelta(days=i),
+        )
+        for i in range(5)
+    ]
+
+    db_session.add_all(records)
+    db_session.commit()
+
+    result = get_maintenance_history(
+        db_session,
+        maintenance_data["request_one"].id,
+        maintenance_data["tenant_one"].id,
+        limit=2,
+    )
+
+    assert result.total_records == 2
+    assert len(result.records) == 2
+    assert result.records[0].description == "Maintenance event 4"
+    assert result.records[1].description == "Maintenance event 3"
+
+
+def test_maintenance_history_denies_unauthorized_actor(
+    db_session,
+    maintenance_data,
+):
+    with pytest.raises(MaintenanceRequestNotAccessibleError):
+        get_maintenance_history(
+            db_session,
+            maintenance_data["request_one"].id,
+            maintenance_data["tenant_two"].id,
+        )
+
+
+def test_maintenance_history_rejects_invalid_limit(
+    db_session,
+    maintenance_data,
+):
+    with pytest.raises(ValueError):
+        get_maintenance_history(
+            db_session,
+            maintenance_data["request_one"].id,
+            maintenance_data["tenant_one"].id,
+            limit=101,
+        )

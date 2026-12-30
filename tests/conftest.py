@@ -26,6 +26,7 @@ def db_session():
         Base.metadata.tables["manager_property_assignments"],
         Base.metadata.tables["maintenance_requests"],
         Base.metadata.tables["work_orders"],
+        Base.metadata.tables["maintenance_history"],
     ]
 
     Base.metadata.create_all(
