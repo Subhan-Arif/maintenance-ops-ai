@@ -1,3 +1,5 @@
+from maintenanceops.tools.maintenance import get_team_details
+
 from datetime import datetime, timezone
 from datetime import timedelta
 
@@ -487,5 +489,105 @@ def test_get_available_teams_denies_unauthorized_actor(
         get_available_teams(
             db=db_session,
             request_id=data["request_one"].id,
+            actor_id=data["tenant_two"].id,
+        )
+
+
+def test_get_team_details_returns_team_information(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    result = get_team_details(
+        db=db_session,
+        request_id=data["request_one"].id,
+        team_id=data["technician"].team_id,
+        actor_id=data["tenant_one"].id,
+    )
+
+    assert result.team_name == "Plumbing Team"
+    assert result.specialty == "plumbing"
+    assert result.is_active is True
+    assert result.total_technicians == 1
+    assert result.technicians[0].technician_name == "Technician One"
+
+
+def test_get_team_details_excludes_non_technician_users(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    # Add a manager to the same team.
+    manager = data["manager"]
+    manager.team_id = data["technician"].team_id
+    db_session.commit()
+
+    result = get_team_details(
+        db=db_session,
+        request_id=data["request_one"].id,
+        team_id=data["technician"].team_id,
+        actor_id=data["tenant_one"].id,
+    )
+
+    assert result.total_technicians == 1
+    assert all(
+        technician.technician_name != manager.name
+        for technician in result.technicians
+    )
+
+
+def test_get_team_details_rejects_team_from_another_property(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    other_team = MaintenanceTeam(
+        property_id=data["property_two"].id,
+        name="Electrical Team",
+        specialty="electrical",
+        is_active=True,
+    )
+
+    db_session.add(other_team)
+    db_session.commit()
+
+    with pytest.raises(ValueError, match="Team not found"):
+        get_team_details(
+            db=db_session,
+            request_id=data["request_one"].id,
+            team_id=other_team.id,
+            actor_id=data["tenant_one"].id,
+        )
+
+
+def test_get_team_details_rejects_nonexistent_team(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    with pytest.raises(ValueError, match="Team not found"):
+        get_team_details(
+            db=db_session,
+            request_id=data["request_one"].id,
+            team_id=uuid.uuid4(),
+            actor_id=data["tenant_one"].id,
+        )
+
+
+def test_get_team_details_denies_unauthorized_actor(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    with pytest.raises(MaintenanceRequestNotAccessibleError):
+        get_team_details(
+            db=db_session,
+            request_id=data["request_one"].id,
+            team_id=data["technician"].team_id,
             actor_id=data["tenant_two"].id,
         )

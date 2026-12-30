@@ -43,3 +43,18 @@ class AvailableTeamsResult(BaseModel):
     property_id: UUID
     teams: list[AvailableTeamItem]
     total_teams: int
+    
+
+class TeamTechnicianItem(BaseModel):
+    technician_id: UUID
+    technician_name: str
+
+
+class TeamDetails(BaseModel):
+    request_id: UUID
+    team_id: UUID
+    team_name: str
+    specialty: str
+    is_active: bool
+    technicians: list[TeamTechnicianItem]
+    total_technicians: int

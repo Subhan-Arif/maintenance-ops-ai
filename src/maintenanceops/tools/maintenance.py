@@ -1,3 +1,7 @@
+from maintenanceops.schemas.maintenance_tools import (
+    TeamDetails,
+    TeamTechnicianItem,
+)
 from maintenanceops.models.maintenance_team import MaintenanceTeam
 
 from maintenanceops.schemas.maintenance_tools import (
@@ -227,4 +231,62 @@ def get_available_teams(
         property_id=property_id,
         teams=team_items,
         total_teams=len(team_items),
+    )
+
+
+def get_team_details(
+    db: Session,
+    request_id: UUID,
+    team_id: UUID,
+    actor_id: UUID,
+) -> TeamDetails:
+    """
+    Retrieve details and assigned technicians for a team
+    belonging to the accessible maintenance request's property.
+    """
+    maintenance_request = get_accessible_maintenance_request(
+        db=db,
+        request_id=request_id,
+        actor_id=actor_id,
+    )
+
+    team = db.scalar(
+        select(MaintenanceTeam)
+        .where(
+            MaintenanceTeam.id == team_id,
+            MaintenanceTeam.property_id
+            == maintenance_request.unit.property_id,
+        )
+    )
+
+    if team is None:
+        raise ValueError(
+            "Team not found for this maintenance request."
+        )
+
+    technicians = db.scalars(
+        select(User)
+        .where(
+            User.team_id == team.id,
+            User.role == UserRole.TECHNICIAN,
+        )
+        .order_by(User.name.asc())
+    ).all()
+
+    technician_items = [
+        TeamTechnicianItem(
+            technician_id=technician.id,
+            technician_name=technician.name,
+        )
+        for technician in technicians
+    ]
+
+    return TeamDetails(
+        request_id=maintenance_request.id,
+        team_id=team.id,
+        team_name=team.name,
+        specialty=team.specialty,
+        is_active=team.is_active,
+        technicians=technician_items,
+        total_technicians=len(technician_items),
     )
