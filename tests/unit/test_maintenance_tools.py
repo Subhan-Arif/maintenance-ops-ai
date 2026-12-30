@@ -1,3 +1,5 @@
+from maintenanceops.tools.maintenance import check_maintenance_policy
+
 from maintenanceops.tools.maintenance import get_team_details
 
 from datetime import datetime, timezone
@@ -17,6 +19,7 @@ from maintenanceops.models.unit import Unit
 from maintenanceops.models.user import User, UserRole
 from maintenanceops.models.maintenance_request import (
     MaintenanceRequest,
+    RequestStatus,
     RequestUrgency,
 )
 from maintenanceops.models.maintenance_team import MaintenanceTeam
@@ -589,5 +592,120 @@ def test_get_team_details_denies_unauthorized_actor(
             db=db_session,
             request_id=data["request_one"].id,
             team_id=data["technician"].team_id,
+            actor_id=data["tenant_two"].id,
+        )
+
+
+def test_policy_allows_normal_request_but_requires_approval(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    result = check_maintenance_policy(
+        db=db_session,
+        request_id=data["request_one"].id,
+        actor_id=data["tenant_one"].id,
+    )
+
+    assert result.workflow_allows_work_order_proposal is True
+    assert result.manager_approval_required is True
+    assert result.emergency_handling_required is False
+    assert result.requires_policy_review is True
+
+
+def test_policy_flags_emergency_request(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    request = data["request_one"]
+    request.urgency = RequestUrgency.EMERGENCY
+    db_session.commit()
+
+    result = check_maintenance_policy(
+        db=db_session,
+        request_id=request.id,
+        actor_id=data["tenant_one"].id,
+    )
+
+    assert result.emergency_handling_required is True
+    assert result.manager_approval_required is True
+    assert result.workflow_allows_work_order_proposal is True
+
+
+def test_policy_blocks_cancelled_request(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    request = data["request_one"]
+    request.status = RequestStatus.CANCELLED
+    db_session.commit()
+
+    result = check_maintenance_policy(
+        db=db_session,
+        request_id=request.id,
+        actor_id=data["tenant_one"].id,
+    )
+
+    assert result.workflow_allows_work_order_proposal is False
+    assert result.manager_approval_required is True
+
+
+def test_policy_blocks_rejected_request(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    request = data["request_one"]
+    request.status = RequestStatus.REJECTED
+    db_session.commit()
+
+    result = check_maintenance_policy(
+        db=db_session,
+        request_id=request.id,
+        actor_id=data["tenant_one"].id,
+    )
+
+    assert result.workflow_allows_work_order_proposal is False
+
+
+def test_policy_reports_completed_request(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    request = data["request_one"]
+    request.status = RequestStatus.COMPLETED
+    db_session.commit()
+
+    result = check_maintenance_policy(
+        db=db_session,
+        request_id=request.id,
+        actor_id=data["tenant_one"].id,
+    )
+
+    assert result.workflow_allows_work_order_proposal is True
+    assert any(
+        "already completed" in note
+        for note in result.policy_notes
+    )
+
+
+def test_policy_denies_unauthorized_actor(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    with pytest.raises(MaintenanceRequestNotAccessibleError):
+        check_maintenance_policy(
+            db=db_session,
+            request_id=data["request_one"].id,
             actor_id=data["tenant_two"].id,
         )

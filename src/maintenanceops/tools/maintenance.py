@@ -1,3 +1,5 @@
+from maintenanceops.schemas.maintenance_tools import MaintenancePolicyResult
+
 from maintenanceops.schemas.maintenance_tools import (
     TeamDetails,
     TeamTechnicianItem,
@@ -22,7 +24,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from maintenanceops.models.associations import manager_property_assignments
-from maintenanceops.models.maintenance_request import MaintenanceRequest
+
+from maintenanceops.models.maintenance_request import (
+    MaintenanceRequest,
+    RequestStatus,
+    RequestUrgency,
+)
 from maintenanceops.models.unit import Unit
 from maintenanceops.models.user import User, UserRole
 from maintenanceops.models.work_order import WorkOrder
@@ -289,4 +296,64 @@ def get_team_details(
         is_active=team.is_active,
         technicians=technician_items,
         total_technicians=len(technician_items),
+    )
+
+
+def check_maintenance_policy(
+    db: Session,
+    request_id: UUID,
+    actor_id: UUID,
+) -> MaintenancePolicyResult:
+    """
+    Evaluate baseline workflow safeguards for a maintenance request.
+
+    This function does not approve or create work orders.
+    """
+    maintenance_request = get_accessible_maintenance_request(
+        db=db,
+        request_id=request_id,
+        actor_id=actor_id,
+    )
+
+    workflow_allowed = maintenance_request.status not in {
+        RequestStatus.REJECTED,
+        RequestStatus.CANCELLED,
+    }
+
+    emergency_required = (
+        maintenance_request.urgency == RequestUrgency.EMERGENCY
+    )
+
+    policy_notes = [
+        "Manager approval is required for every proposed work order.",
+        "Property-specific maintenance policies have not been configured.",
+        "Budget limits and financial authorization have not been evaluated.",
+    ]
+
+    if not workflow_allowed:
+        policy_notes.append(
+            "This request is rejected or cancelled. "
+            "A new work order must not be proposed."
+        )
+
+    if emergency_required:
+        policy_notes.append(
+            "Emergency handling is required. "
+            "This classification does not bypass manager approval."
+        )
+
+    if maintenance_request.status == RequestStatus.COMPLETED:
+        policy_notes.append(
+            "This request is already completed."
+        )
+
+    return MaintenancePolicyResult(
+        request_id=maintenance_request.id,
+        request_status=maintenance_request.status.value,
+        urgency=maintenance_request.urgency.value,
+        workflow_allows_work_order_proposal=workflow_allowed,
+        manager_approval_required=True,
+        emergency_handling_required=emergency_required,
+        requires_policy_review=True,
+        policy_notes=policy_notes,
     )

@@ -58,3 +58,16 @@ class TeamDetails(BaseModel):
     is_active: bool
     technicians: list[TeamTechnicianItem]
     total_technicians: int
+
+
+class MaintenancePolicyResult(BaseModel):
+    request_id: UUID
+    request_status: str
+    urgency: str
+
+    workflow_allows_work_order_proposal: bool
+    manager_approval_required: bool
+    emergency_handling_required: bool
+    requires_policy_review: bool
+
+    policy_notes: list[str]
