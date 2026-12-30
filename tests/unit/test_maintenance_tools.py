@@ -1,3 +1,7 @@
+from maintenanceops.models.approval import Approval, ApprovalStatus
+from maintenanceops.models.work_order import WorkOrder, WorkOrderStatus
+from maintenanceops.tools.maintenance import create_work_order
+
 from maintenanceops.tools.maintenance import check_maintenance_policy
 
 from maintenanceops.tools.maintenance import get_team_details
@@ -32,7 +36,12 @@ from maintenanceops.tools.maintenance import (
     get_unit_details,
     MaintenanceRequestNotAccessibleError,
 )
+from maintenanceops.models.notification import (
+    Notification,
+    NotificationStatus,
+)
 
+from maintenanceops.tools.maintenance import notify_stakeholders
 
 @pytest.fixture
 def maintenance_data(db_session):
@@ -92,6 +101,12 @@ def maintenance_data(db_session):
         email="manager@example.com",
         role=UserRole.MANAGER,
     )
+    
+    manager_two = User(
+        name="Property Manager Two",
+        email="manager2@example.com",
+        role=UserRole.MANAGER,
+    )
 
     technician = User(
         name="Technician One",
@@ -103,12 +118,14 @@ def maintenance_data(db_session):
         tenant_one,
         tenant_two,
         manager,
+        manager_two,
         technician,
     ])
     db_session.flush()
 
     # Assign manager to property one.
     property_one.managers.append(manager)
+    property_two.managers.append(manager_two)
 
     # Create maintenance requests.
     request_one = MaintenanceRequest(
@@ -162,6 +179,7 @@ def maintenance_data(db_session):
         "tenant_one": tenant_one,
         "tenant_two": tenant_two,
         "manager": manager,
+        "manager_two": manager_two,
         "technician": technician,
         "request_one": request_one,
         "request_two": request_two,
@@ -690,7 +708,7 @@ def test_policy_reports_completed_request(
         actor_id=data["tenant_one"].id,
     )
 
-    assert result.workflow_allows_work_order_proposal is True
+    assert result.workflow_allows_work_order_proposal is False
     assert any(
         "already completed" in note
         for note in result.policy_notes
@@ -709,3 +727,298 @@ def test_policy_denies_unauthorized_actor(
             request_id=data["request_one"].id,
             actor_id=data["tenant_two"].id,
         )
+
+
+def test_create_work_order_success(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    result = create_work_order(
+        db=db_session,
+        request_id=data["request_one"].id,
+        team_id=data["technician"].team_id,
+        reviewer_id=data["manager"].id,
+        actor_id=data["tenant_one"].id,
+        idempotency_key="create-test-001",
+        technician_id=data["technician"].id,
+    )
+
+    db_session.commit()
+
+    work_order = db_session.get(WorkOrder, result.work_order_id)
+    approval = db_session.get(Approval, result.approval_id)
+
+    assert result.created is True
+    assert work_order.status == WorkOrderStatus.PENDING_APPROVAL
+    assert approval.status == ApprovalStatus.PENDING
+    assert approval.reviewer_id == data["manager"].id
+
+
+def test_create_work_order_without_technician(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    result = create_work_order(
+        db=db_session,
+        request_id=data["request_one"].id,
+        team_id=data["technician"].team_id,
+        reviewer_id=data["manager"].id,
+        actor_id=data["tenant_one"].id,
+        idempotency_key="create-test-002",
+    )
+
+    db_session.commit()
+
+    assert result.created is True
+    assert result.technician_id is None
+    assert result.work_order_status == "pending_approval"
+
+
+def test_create_work_order_idempotency(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    arguments = {
+        "db": db_session,
+        "request_id": data["request_one"].id,
+        "team_id": data["technician"].team_id,
+        "reviewer_id": data["manager"].id,
+        "actor_id": data["tenant_one"].id,
+        "idempotency_key": "create-test-003",
+    }
+
+    first_result = create_work_order(**arguments)
+    db_session.commit()
+
+    second_result = create_work_order(**arguments)
+
+    assert first_result.created is True
+    assert second_result.created is False
+    assert first_result.work_order_id == second_result.work_order_id
+    assert first_result.approval_id == second_result.approval_id
+
+    total = db_session.query(WorkOrder).filter_by(
+        idempotency_key="create-test-003"
+    ).count()
+
+    assert total == 1
+
+
+def test_create_work_order_rejects_invalid_reviewer(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    with pytest.raises(ValueError, match="Approval reviewer"):
+        create_work_order(
+            db=db_session,
+            request_id=data["request_one"].id,
+            team_id=data["technician"].team_id,
+            reviewer_id=data["tenant_one"].id,
+            actor_id=data["tenant_one"].id,
+            idempotency_key="create-test-004",
+        )
+
+
+def test_create_work_order_rejects_invalid_technician(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    with pytest.raises(ValueError, match="Selected technician"):
+        create_work_order(
+            db=db_session,
+            request_id=data["request_one"].id,
+            team_id=data["technician"].team_id,
+            reviewer_id=data["manager"].id,
+            actor_id=data["tenant_one"].id,
+            idempotency_key="create-test-005",
+            technician_id=data["tenant_one"].id,
+        )
+
+
+def test_create_work_order_blocks_cancelled_request(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    data["request_one"].status = RequestStatus.CANCELLED
+    db_session.commit()
+
+    with pytest.raises(ValueError, match="does not allow"):
+        create_work_order(
+            db=db_session,
+            request_id=data["request_one"].id,
+            team_id=data["technician"].team_id,
+            reviewer_id=data["manager"].id,
+            actor_id=data["tenant_one"].id,
+            idempotency_key="create-test-006",
+        )
+
+def test_create_work_order_blocks_completed_request(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    data["request_one"].status = RequestStatus.COMPLETED
+    db_session.commit()
+
+    with pytest.raises(ValueError, match="does not allow"):
+        create_work_order(
+            db=db_session,
+            request_id=data["request_one"].id,
+            team_id=data["technician"].team_id,
+            reviewer_id=data["manager"].id,
+            actor_id=data["tenant_one"].id,
+            idempotency_key="create-test-006",
+        )
+
+def test_notify_tenant_about_own_request(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    result = notify_stakeholders(
+        db=db_session,
+        request_id=data["request_one"].id,
+        recipient_ids=[data["tenant_one"].id],
+        subject="Maintenance request received",
+        content="Your maintenance request has been received.",
+        actor_id=data["tenant_one"].id,
+    )
+
+    db_session.commit()
+
+    notification = db_session.get(
+        Notification,
+        result.notifications[0].notification_id,
+    )
+
+    assert result.total_notifications == 1
+    assert notification.recipient_id == data["tenant_one"].id
+    assert notification.request_id == data["request_one"].id
+    assert notification.status == NotificationStatus.PENDING
+    assert notification.channel.value == "email"
+    assert notification.sent_at is None
+
+
+def test_notify_assigned_manager(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    result = notify_stakeholders(
+        db=db_session,
+        request_id=data["request_one"].id,
+        recipient_ids=[data["manager"].id],
+        subject="Work order approval required",
+        content="A new work order requires your approval.",
+        actor_id=data["tenant_one"].id,
+    )
+
+    db_session.commit()
+
+    notification = db_session.get(
+        Notification,
+        result.notifications[0].notification_id,
+    )
+
+    assert result.total_notifications == 1
+    assert notification.recipient_id == data["manager"].id
+    assert notification.status == NotificationStatus.PENDING
+
+
+def test_notify_assigned_technician(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    work_order_result = create_work_order(
+        db=db_session,
+        request_id=data["request_one"].id,
+        team_id=data["technician"].team_id,
+        reviewer_id=data["manager"].id,
+        actor_id=data["tenant_one"].id,
+        idempotency_key="notification-technician-001",
+        technician_id=data["technician"].id,
+    )
+
+    result = notify_stakeholders(
+        db=db_session,
+        request_id=data["request_one"].id,
+        recipient_ids=[data["technician"].id],
+        subject="New maintenance assignment",
+        content="You have been assigned a maintenance work order.",
+        actor_id=data["tenant_one"].id,
+        work_order_id=work_order_result.work_order_id,
+    )
+
+    db_session.commit()
+
+    notification = db_session.get(
+        Notification,
+        result.notifications[0].notification_id,
+    )
+
+    assert result.total_notifications == 1
+    assert notification.recipient_id == data["technician"].id
+    assert notification.work_order_id == work_order_result.work_order_id
+    assert notification.status == NotificationStatus.PENDING
+
+
+def test_notify_rejects_another_tenant(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    with pytest.raises(
+        ValueError,
+        match="not authorized stakeholders",
+    ):
+        notify_stakeholders(
+            db=db_session,
+            request_id=data["request_one"].id,
+            recipient_ids=[data["tenant_two"].id],
+            subject="Maintenance update",
+            content="Your maintenance request has been updated.",
+            actor_id=data["tenant_one"].id,
+        )
+
+    assert db_session.query(Notification).count() == 0
+
+
+def test_notify_rejects_manager_from_another_property(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    with pytest.raises(
+        ValueError,
+        match="not authorized stakeholders",
+    ):
+        notify_stakeholders(
+            db=db_session,
+            request_id=data["request_one"].id,
+            recipient_ids=[data["manager_two"].id],
+            subject="Maintenance update",
+            content="A maintenance update is available.",
+            actor_id=data["tenant_one"].id,
+        )
+
+    assert db_session.query(Notification).count() == 0
+

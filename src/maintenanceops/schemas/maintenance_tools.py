@@ -1,9 +1,8 @@
-
 from datetime import datetime
+from enum import Enum
 from uuid import UUID
 
 from pydantic import BaseModel
-
 
 class UnitDetails(BaseModel):
     request_id: UUID
@@ -71,3 +70,46 @@ class MaintenancePolicyResult(BaseModel):
     requires_policy_review: bool
 
     policy_notes: list[str]
+
+
+class WorkOrderCreationResult(BaseModel):
+    request_id: UUID
+    work_order_id: UUID
+    approval_id: UUID
+    team_id: UUID
+    technician_id: UUID | None
+
+    work_order_status: str
+    approval_status: str
+
+    created: bool
+
+
+
+
+
+class NotificationChannel(str, Enum):
+    EMAIL = "email"
+
+
+class NotificationStatus(str, Enum):
+    PENDING = "pending"
+    SENT = "sent"
+    FAILED = "failed"
+
+
+class NotificationCreationResult(BaseModel):
+    notification_id: UUID
+    request_id: UUID
+    work_order_id: UUID | None
+    recipient_id: UUID
+    channel: NotificationChannel
+    status: NotificationStatus
+    subject: str
+    created_at: datetime
+
+
+class StakeholderNotificationResult(BaseModel):
+    request_id: UUID
+    notifications: list[NotificationCreationResult]
+    total_notifications: int

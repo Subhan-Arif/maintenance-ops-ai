@@ -3,6 +3,7 @@ from maintenanceops.models.property import Property
 from maintenanceops.models.unit import Unit
 from maintenanceops.models.maintenance_team import MaintenanceTeam
 from maintenanceops.models.user import User, UserRole
+from maintenanceops.models.notification import Notification
 
 from maintenanceops.models.maintenance_request import (
     MaintenanceRequest,
@@ -49,4 +50,5 @@ __all__ = [
     "WorkOrderStatus",
     "Approval",
     "ApprovalStatus",
+    "notification",
 ]
