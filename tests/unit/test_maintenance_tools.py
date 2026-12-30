@@ -1,6 +1,8 @@
 from datetime import datetime, timezone
 from datetime import timedelta
 
+from maintenanceops.tools.maintenance import get_available_teams
+
 from maintenanceops.models.maintenance_history import MaintenanceHistory
 from maintenanceops.tools.maintenance import get_maintenance_history
 
@@ -368,4 +370,122 @@ def test_maintenance_history_rejects_invalid_limit(
             maintenance_data["request_one"].id,
             maintenance_data["tenant_one"].id,
             limit=101,
+        )
+
+
+def test_get_available_teams_returns_matching_specialty(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    result = get_available_teams(
+        db=db_session,
+        request_id=data["request_one"].id,
+        actor_id=data["tenant_one"].id,
+    )
+
+    assert result.total_teams == 1
+    assert result.teams[0].team_name == "Plumbing Team"
+    assert result.teams[0].specialty == "plumbing"
+
+
+def test_get_available_teams_includes_general_fallback(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    general_team = MaintenanceTeam(
+        property_id=data["property_one"].id,
+        name="General Maintenance Team",
+        specialty="general",
+        is_active=True,
+    )
+
+    db_session.add(general_team)
+    db_session.commit()
+
+    result = get_available_teams(
+        db=db_session,
+        request_id=data["request_one"].id,
+        actor_id=data["tenant_one"].id,
+    )
+
+    team_names = [team.team_name for team in result.teams]
+
+    assert "Plumbing Team" in team_names
+    assert "General Maintenance Team" in team_names
+    assert result.total_teams == 2
+
+
+def test_get_available_teams_excludes_inactive_teams(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    inactive_team = MaintenanceTeam(
+        property_id=data["property_one"].id,
+        name="Inactive Plumbing Team",
+        specialty="plumbing",
+        is_active=False,
+    )
+
+    db_session.add(inactive_team)
+    db_session.commit()
+
+    result = get_available_teams(
+        db=db_session,
+        request_id=data["request_one"].id,
+        actor_id=data["tenant_one"].id,
+    )
+
+    team_names = [team.team_name for team in result.teams]
+
+    assert "Plumbing Team" in team_names
+    assert "Inactive Plumbing Team" not in team_names
+    assert result.total_teams == 1
+
+
+def test_get_available_teams_excludes_other_properties(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    other_property_team = MaintenanceTeam(
+        property_id=data["property_two"].id,
+        name="Other Property Plumbing Team",
+        specialty="plumbing",
+        is_active=True,
+    )
+
+    db_session.add(other_property_team)
+    db_session.commit()
+
+    result = get_available_teams(
+        db=db_session,
+        request_id=data["request_one"].id,
+        actor_id=data["tenant_one"].id,
+    )
+
+    team_names = [team.team_name for team in result.teams]
+
+    assert "Plumbing Team" in team_names
+    assert "Other Property Plumbing Team" not in team_names
+    assert result.total_teams == 1
+
+
+def test_get_available_teams_denies_unauthorized_actor(
+    db_session,
+    maintenance_data,
+):
+    data = maintenance_data
+
+    with pytest.raises(MaintenanceRequestNotAccessibleError):
+        get_available_teams(
+            db=db_session,
+            request_id=data["request_one"].id,
+            actor_id=data["tenant_two"].id,
         )
